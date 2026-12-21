@@ -48,6 +48,14 @@ jobs:
             -keysize 2048 \
             -validity 10000
           cp app/build/outputs/apk/debug/app-debug.apk /tmp/app-debug.apk
+          jarsigner \
+            -keystore /tmp/audiostudio-debug.keystore \
+            -storepass android \
+            -keypass android \
+            -digestalg SHA-256 \
+            -sigalg SHA256withRSA \
+            /tmp/app-debug.apk \
+            androiddebugkey
           "$APKSIGNER" sign \
             --ks /tmp/audiostudio-debug.keystore \
             --ks-pass pass:android \
