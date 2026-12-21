@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audio Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101827;color:#f3f6fc;font:15px system-ui;padding:18px}
+header{padding:14px 2px 22px}h1{margin:0;font-size:27px}p{color:#aab7ca;line-height:1.5}
+.card{background:#1b293c;border:1px solid #30425b;border-radius:16px;padding:16px;margin:13px 0}
+button,.pick{background:#d5a94f;color:#172033;border:0;border-radius:11px;padding:13px 16px;font-weight:700;font-size:15px;display:inline-block}
+button:disabled{opacity:.45}input[type=file]{display:none}.row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:16px 0 6px}
+input[type=range]{width:100%;accent-color:#e5bb65}.muted{font-size:13px;color:#aab7ca}.actions{display:flex;gap:10px;flex-wrap:wrap}
+.secondary{background:#30425b;color:#fff}#status{color:#e5bb65;white-space:pre-wrap}.name{overflow-wrap:anywhere;font-weight:600}
+</style></head><body>
+<header><h1>♫ Audio Studio</h1><p>Editor audio offline • metadata bersih • efek suara • ekspor WAV</p></header>
+<section class="card">
+<label class="pick" for="file">Pilih Audio</label><input id="file" type="file" accept="audio/*">
+<p class="name" id="filename">Belum ada audio dipilih</p><audio id="player" controls style="width:100%;display:none"></audio>
+<div class="actions"><button class="secondary" id="play" disabled>Putar</button><button class="secondary" id="reset" disabled>Reset efek</button></div>
+</section>
+<section class="card"><h3>Efek audio</h3><p class="muted">Atur efek lalu ekspor hasilnya.</p>
+<div class="row"><label>Bass</label><b id="bassV">0 dB</b></div><input id="bass" type="range" min="-12" max="12" value="0">
+<div class="row"><label>Treble</label><b id="trebleV">0 dB</b></div><input id="treble" type="range" min="-12" max="12" value="0">
+<div class="row"><label>Echo</label><b id="echoV">0%</b></div><input id="echo" type="range" min="0" max="60" value="0">
+<div class="row"><label>Kecepatan</label><b id="speedV">1.00x</b></div><input id="speed" type="range" min="70" max="130" value="100">
+<div class="row"><label>Volume</label><b id="volumeV">100%</b></div><input id="volume" type="range" min="20" max="150" value="100">
+</section>
+<section class="card"><h3>Metadata remover</h3><p>Ekspor ulang menjadi WAV PCM. Hasil ekspor tidak membawa tag judul, artis, album, atau metadata ID3 dari file sumber.</p>
+<button id="export" disabled>Proses & Simpan WAV</button><p id="status" class="muted">Pilih file audio untuk mulai.</p>
+</section>
+<p class="muted">Catatan: ekspor WAV berukuran lebih besar dari MP3. Gunakan hanya audio yang Anda miliki atau berhak Anda edit. Pengolahan ini tidak menghapus hak cipta atau menjamin lolos Content ID.</p>
+<script>
+let buffer=null, originalUrl=null;
+const $=id=>document.getElementById(id);
+const ids=['bass','treble','echo','speed','volume'];
+function updateLabels(){
+ $('bassV').textContent=$('bass').value+' dB';$('trebleV').textContent=$('treble').value+' dB';
+ $('echoV').textContent=$('echo').value+'%';$('speedV').textContent=(+$('speed').value/100).toFixed(2)+'x';
+ $('volumeV').textContent=$('volume').value+'%';
+}
+ids.forEach(id=>$(id).addEventListener('input',updateLabels));updateLabels();
+$('file').addEventListener('change',async e=>{
+ const f=e.target.files[0];if(!f)return;
+ $('status').textContent='Membaca audio...';
+ try{
+  const ctx=new (window.AudioContext||window.webkitAudioContext)();
+  buffer=await ctx.decodeAudioData(await f.arrayBuffer());await ctx.close();
+  $('filename').textContent=f.name+' • '+Math.round(buffer.duration)+' detik';
+  if(originalUrl)URL.revokeObjectURL(originalUrl);originalUrl=URL.createObjectURL(f);
+  $('player').src=originalUrl;$('player').style.display='block';
+  ['export','play','reset'].forEach(id=>$(id).disabled=false);
+  $('status').textContent='Audio siap diedit.';
+ }catch(err){$('status').textContent='Format audio tidak didukung atau file rusak.';}
+});
+$('play').onclick=()=>{if($('player').paused)$('player').play();else $('player').pause()};
+$('reset').onclick=()=>{ $('bass').value=0;$('treble').value=0;$('echo').value=0;$('speed').value=100;$('volume').value=100;updateLabels();};
+function wavBlob(ab){
+ const channels=ab.numberOfChannels,sr=ab.sampleRate,len=ab.length;
+ const bytes=44+len*channels*2, out=new ArrayBuffer(bytes),v=new DataView(out);
+ const write=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+ write(0,'RIFF');v.setUint32(4,bytes-8,true);write(8,'WAVE');write(12,'fmt ');v.setUint32(16,16,true);
+ v.setUint16(20,1,true);v.setUint16(22,channels,true);v.setUint32(24,sr,true);
+ v.setUint32(28,sr*channels*2,true);v.setUint16(32,channels*2,true);v.setUint16(34,16,true);
+ write(36,'data');v.setUint32(40,bytes-44,true);
+ let offset=44;
+ for(let i=0;i<len;i++)for(let c=0;c<channels;c++){
+  let s=Math.max(-1,Math.min(1,ab.getChannelData(c)[i]));v.setInt16(offset,s<0?s*32768:s*32767,true);offset+=2;
+ }
+ return new Blob([out],{type:'audio/wav'});
+}
+$('export').onclick=async()=>{
+ if(!buffer)return;
+ $('export').disabled=true;$('status').textContent='Memproses audio... jangan tutup aplikasi.';
+ try{
+  const speed=+$('speed').value/100, sr=buffer.sampleRate;
+  const duration=buffer.duration/speed;
+  const off=new OfflineAudioContext(buffer.numberOfChannels,Math.ceil(duration*sr),sr);
+  const src=off.createBufferSource();src.buffer=buffer;src.playbackRate.value=speed;
+  const low=off.createBiquadFilter();low.type='lowshelf';low.frequency.value=180;low.gain.value=+$('bass').value;
+  const high=off.createBiquadFilter();high.type='highshelf';high.frequency.value=3500;high.gain.value=+$('treble').value;
+  const gain=off.createGain();gain.gain.value=+$('volume').value/100;
+  const delay=off.createDelay(1);delay.delayTime.value=.24;
+  const echoGain=off.createGain();echoGain.gain.value=+$('echo').value/100;
+  src.connect(low);low.connect(high);high.connect(gain);gain.connect(off.destination);
+  if(+$('echo').value>0){gain.connect(delay);delay.connect(echoGain);echoGain.connect(off.destination);}
+  src.start(0);
+  const rendered=await off.startRendering();const blob=wavBlob(rendered);
+  const reader=new FileReader();reader.onloadend=()=>{
+   const b64=reader.result.split(',')[1];
+   if(window.AndroidBridge&&AndroidBridge.saveWav)AndroidBridge.saveWav(b64,'AudioStudio_edited.wav');
+   $('status').textContent='Selesai. File WAV tersimpan di folder Download.';
+   $('export').disabled=false;
+  };reader.readAsDataURL(blob);
+ }catch(err){$('status').textContent='Gagal memproses audio: '+err.message;$('export').disabled=false;}
+};
+</script></body></html>
